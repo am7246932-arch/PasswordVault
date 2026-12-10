@@ -140,7 +140,6 @@ class VaultCrypto {
       throw const FormatException('Vault file not found');
     }
 
-    // Read and verify the existing vault using the old password.
     final envelope = jsonDecode(
       await vaultFile.readAsString(),
     ) as Map<String, dynamic>;
@@ -159,17 +158,14 @@ class VaultCrypto {
       mac: Mac(base64Decode(envelope['mac'] as String)),
     );
 
-    // If the old password is incorrect, decryption throws an error.
     final clearData = await _aes.decrypt(
       oldBox,
       secretKey: oldKey,
     );
 
-    // Generate a completely new salt and encryption key.
     final newSalt = _randomBytes(16);
     final newKey = await _derive(newPassword, newSalt);
 
-    // Encrypt the same data using the new key.
     final newBox = await _aes.encrypt(
       clearData,
       secretKey: newKey,
@@ -181,14 +177,8 @@ class VaultCrypto {
       newSalt,
     );
 
-    // Save the new vault using a temporary file.
-    final tempFile = File(
-      '${vaultFile.path}.tmp',
-    );
-
-    final backupFile = File(
-      '${vaultFile.path}.backup',
-    );
+    final tempFile = File('${vaultFile.path}.tmp');
+    final backupFile = File('${vaultFile.path}.backup');
 
     await tempFile.writeAsString(
       jsonEncode(newEnvelope),
@@ -202,18 +192,15 @@ class VaultCrypto {
         await backupFile.delete();
       }
 
-      // Keep the original file until the new file is ready.
       await vaultFile.rename(backupFile.path);
       originalMoved = true;
 
       await tempFile.rename(vaultFile.path);
 
-      // The new vault is now in place.
       if (await backupFile.exists()) {
         await backupFile.delete();
       }
     } catch (_) {
-      // Restore the original vault if replacing it fails.
       if (originalMoved &&
           !await vaultFile.exists() &&
           await backupFile.exists()) {
@@ -227,7 +214,6 @@ class VaultCrypto {
       }
     }
 
-    // Update the in-memory key only after successful saving.
     _salt = newSalt;
     _key = newKey;
     _ready = true;
@@ -276,6 +262,116 @@ class VaultCrypto {
   }
 
   Future<File> backupFile() => _file;
+
+  // --------------------------------------------------
+  // Encrypted password recovery
+  // --------------------------------------------------
+
+  /// Generates a strong random recovery code.
+  String generateRecoveryCode() {
+    const chars =
+        'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+
+    final random = Random.secure();
+
+    return List.generate(
+      32,
+      (_) => chars[random.nextInt(chars.length)],
+    ).join();
+  }
+
+  /// Encrypts a password using a separate recovery code.
+  /// Returns the generated .pvrec file.
+  Future<File> createRecoveryFile(
+    String password,
+    String recoveryCode,
+  ) async {
+    if (password.isEmpty) {
+      throw ArgumentError('Password cannot be empty');
+    }
+
+    if (recoveryCode.length < 12) {
+      throw ArgumentError(
+        'Recovery code must contain at least 12 characters',
+      );
+    }
+
+    final salt = _randomBytes(16);
+    final key = await _derive(recoveryCode, salt);
+
+    final box = await _aes.encrypt(
+      utf8.encode(password),
+      secretKey: key,
+      nonce: _randomBytes(12),
+    );
+
+    final envelope = {
+      'format': 'password-recovery',
+      'version': 1,
+      'kdf': 'PBKDF2-HMAC-SHA256',
+      'iterations': iterations,
+      'cipher': 'AES-256-GCM',
+      'salt': base64Encode(salt),
+      'nonce': base64Encode(box.nonce),
+      'cipherText': base64Encode(box.cipherText),
+      'mac': base64Encode(box.mac.bytes),
+    };
+
+    final dir = await getApplicationDocumentsDirectory();
+
+    final file = File(
+      '${dir.path}/password_recovery_${DateTime.now().microsecondsSinceEpoch}.pvrec',
+    );
+
+    await file.writeAsString(
+      jsonEncode(envelope),
+      flush: true,
+    );
+
+    return file;
+  }
+
+  /// Decrypts a recovery file and returns the recovered password.
+  Future<String> restoreRecoveryPassword(
+    List<int> bytes,
+    String recoveryCode,
+  ) async {
+    final decoded = jsonDecode(
+      utf8.decode(bytes),
+    );
+
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('Invalid recovery file');
+    }
+
+    final envelope = decoded;
+
+    if (envelope['format'] != 'password-recovery' ||
+        envelope['version'] != 1 ||
+        envelope['kdf'] != 'PBKDF2-HMAC-SHA256' ||
+        envelope['cipher'] != 'AES-256-GCM' ||
+        envelope['iterations'] != iterations) {
+      throw const FormatException(
+        'Unsupported recovery file',
+      );
+    }
+
+    final salt = base64Decode(envelope['salt'] as String);
+    final key = await _derive(recoveryCode, salt);
+
+    final box = SecretBox(
+      base64Decode(envelope['cipherText'] as String),
+      nonce: base64Decode(envelope['nonce'] as String),
+      mac: Mac(base64Decode(envelope['mac'] as String)),
+    );
+
+    final clear = await _aes.decrypt(
+      box,
+      secretKey: key,
+    );
+
+    return utf8.decode(clear);
+  }
 
   void lock() {
     _ready = false;
