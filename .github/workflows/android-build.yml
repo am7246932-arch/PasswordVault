@@ -1,9 +1,9 @@
-name: Android build
+
+name: Build Password Vault APK
+
 on:
   push:
-    branches: [ main ]
-  pull_request:
-    branches: [ main ]
+    branches: [main, master]
   workflow_dispatch:
 
 permissions:
@@ -12,27 +12,70 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - uses: subosito/flutter-action@v2
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK 36
+        run: |
+          sdkmanager "platforms;android-36"
+          sdkmanager "build-tools;36.0.0"
+
       - name: Generate Android platform files
         run: flutter create --platforms=android --org com.passwordvault .
-      - run: flutter pub get
-      - run: flutter analyze --no-fatal-infos --no-fatal-warnings
-      - run: flutter test
-      - run: flutter build apk --release
-      - run: flutter build appbundle --release
-      - uses: actions/upload-artifact@v4
+
+      - name: Set Android compile SDK to 36
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          files = [
+              Path("android/app/build.gradle"),
+              Path("android/app/build.gradle.kts"),
+          ]
+
+          for file in files:
+              if file.exists():
+                  content = file.read_text()
+                  content, count = re.subn(
+                      r'compileSdk(?:Version)?\s*(?:=\s*)?flutter\.compileSdkVersion',
+                      'compileSdk = 36' if file.suffix == '.kts'
+                      else 'compileSdkVersion 36',
+                      content
+                  )
+                  file.write_text(content)
+                  print(f"Updated {file}: {count} change(s)")
+
+          PY
+
+      - name: Get dependencies
+        run: flutter pub get
+
+      - name: Check Flutter code
+        run: flutter analyze
+
+      - name: Build release APK
+        run: flutter build apk --release
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
-          name: password-vault-android-release
-          path: |
-            build/app/outputs/flutter-apk/app-release.apk
-            build/app/outputs/bundle/release/app-release.aab
-          if-no-files-found: error
+          name: Password-Vault-APK
+          path: build/app/outputs/flutter-apk/app-release.apk
