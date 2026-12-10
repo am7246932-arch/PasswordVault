@@ -140,11 +140,23 @@ class _VaultHomeState extends State<VaultHome> {
   }
 
   Future<void> _unlock() async {
-    if (master.text.length < 12) {
+    if (master.text.isEmpty) {
       setState(() {
         error = tr(
-          'Use at least 12 characters.',
-          'استخدم 12 حرفًا على الأقل.',
+          'Enter your master password.',
+          'أدخل كلمة المرور الرئيسية.',
+        );
+      });
+      return;
+    }
+
+    // Only new vaults require the new minimum length.
+    // Existing vaults must remain accessible with their old password.
+    if (!hasVault && master.text.length < 8) {
+      setState(() {
+        error = tr(
+          'Use at least 8 characters or digits.',
+          'استخدم 8 خانات على الأقل من الحروف أو الأرقام.',
         );
       });
       return;
@@ -181,6 +193,160 @@ class _VaultHomeState extends State<VaultHome> {
           'فشل فتح الخزنة. تحقق من كلمة المرور الرئيسية.',
         );
       });
+    }
+  }
+
+  Future<void> _changeMasterPassword() async {
+    final current = TextEditingController();
+    final newPassword = TextEditingController();
+    final confirm = TextEditingController();
+    final formKey = GlobalKey<FormState>();
+
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(
+            tr(
+              'Change master password',
+              'تغيير كلمة المرور الرئيسية',
+            ),
+          ),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Form(
+                key: formKey,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextFormField(
+                      controller: current,
+                      obscureText: true,
+                      decoration: InputDecoration(
+                        labelText: tr(
+                          'Current password',
+                          'كلمة المرور الحالية',
+                        ),
+                        prefixIcon: const Icon(Icons.lock_outline),
+                      ),
+                      validator: (value) {
+                        if (value == null || value.isEmpty) {
+                          return tr('Required', 'مطلوب');
+                        }
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: newPassword,
+                      obscureText: true,
+                      decoration: InputDecoration(
+                        labelText: tr(
+                          'New password',
+                          'كلمة المرور الجديدة',
+                        ),
+                        prefixIcon: const Icon(Icons.key),
+                        helperText: tr(
+                          'At least 8 letters or digits.',
+                          '8 خانات على الأقل من الحروف أو الأرقام.',
+                        ),
+                      ),
+                      validator: (value) {
+                        if (value == null || value.length < 8) {
+                          return tr(
+                            'Use at least 8 characters.',
+                            'استخدم 8 خانات على الأقل.',
+                          );
+                        }
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: confirm,
+                      obscureText: true,
+                      decoration: InputDecoration(
+                        labelText: tr(
+                          'Confirm new password',
+                          'تأكيد كلمة المرور الجديدة',
+                        ),
+                        prefixIcon: const Icon(Icons.verified_user),
+                      ),
+                      validator: (value) {
+                        if (value != newPassword.text) {
+                          return tr(
+                            'Passwords do not match.',
+                            'كلمتا المرور غير متطابقتين.',
+                          );
+                        }
+                        return null;
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(tr('Cancel', 'إلغاء')),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (formKey.currentState!.validate()) {
+                  Navigator.pop(ctx, true);
+                }
+              },
+              child: Text(
+                tr('Change password', 'تغيير كلمة المرور'),
+              ),
+            ),
+          ],
+        ),
+      );
+
+      if (!mounted || ok != true) return;
+
+      setState(() {
+        busy = true;
+      });
+
+      try {
+        await crypto.changeMasterPassword(
+          current.text,
+          newPassword.text,
+        );
+
+        if (!mounted) return;
+
+        _toast(
+          tr(
+            'Master password changed successfully.',
+            'تم تغيير كلمة المرور الرئيسية بنجاح.',
+          ),
+        );
+      } catch (_) {
+        if (!mounted) return;
+
+        _toast(
+          tr(
+            'Could not change password. Check your current password.',
+            'تعذر تغيير كلمة المرور. تحقق من كلمة المرور الحالية.',
+          ),
+        );
+      } finally {
+        if (mounted) {
+          setState(() {
+            busy = false;
+          });
+        }
+      }
+    } finally {
+      current.dispose();
+      newPassword.dispose();
+      confirm.dispose();
     }
   }
 
@@ -622,6 +788,23 @@ class _VaultHomeState extends State<VaultHome> {
                     leading: const Icon(Icons.password),
                     title: Text(
                       tr(
+                        'Change master password',
+                        'تغيير كلمة المرور الرئيسية',
+                      ),
+                    ),
+                    subtitle: Text(
+                      tr(
+                        'Update your vault encryption password',
+                        'تحديث كلمة المرور المستخدمة لتشفير الخزنة',
+                      ),
+                    ),
+                    onTap: busy ? null : _changeMasterPassword,
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.password),
+                    title: Text(
+                      tr(
                         'Password generator',
                         'مولّد كلمات المرور',
                       ),
@@ -788,8 +971,8 @@ class _VaultHomeState extends State<VaultHome> {
                             'لا يتم تخزين كلمة المرور الرئيسية. إذا فُقدت فلن يمكن استعادة الخزنة.',
                           )
                         : tr(
-                            'Use a long, unique password and keep a safe backup.',
-                            'استخدم كلمة طويلة وفريدة واحتفظ بنسخة احتياطية آمنة.',
+                            'Use at least 8 letters or digits. A longer, unique password is safer.',
+                            'استخدم 8 خانات على الأقل من الحروف أو الأرقام. كلمة أطول وفريدة أكثر أمانًا.',
                           ),
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.bodySmall,
