@@ -510,21 +510,16 @@ class _VaultHomeState extends State<VaultHome> {
     );
   }
 
-  // Password generator.
   String _generate() {
-    final chars =
-        'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*-+';
+    const String chars =
+        r'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*-+';
 
     final random = Random.secure();
 
-    final password = List.generate(
+    return List.generate(
       20,
-      (index) {
-        return chars[random.nextInt(chars.length)];
-      },
-    );
-
-    return password.join();
+      (index) => chars[random.nextInt(chars.length)],
+    ).join();
   }
 
   Future<void> _generator() async {
