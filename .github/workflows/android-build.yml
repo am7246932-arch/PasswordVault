@@ -1,3 +1,4 @@
+
 name: Build Password Vault APK
 
 on:
@@ -31,16 +32,35 @@ jobs:
       - name: Generate Android platform files
         run: flutter create --platforms=android --org com.passwordvault .
 
-      - name: Set Android compile SDK to 36
+      - name: Install Android SDK 36
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)"
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager was not found"
+            exit 1
+          fi
+
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses || true
+
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+            "platforms;android-36" \
+            "build-tools;36.0.0"
+
+      - name: Force compileSdk to 36
         run: |
           python3 - <<'PY'
           from pathlib import Path
           import re
+          import sys
 
           files = [
               Path("android/app/build.gradle"),
               Path("android/app/build.gradle.kts"),
           ]
+
+          found = False
 
           for file in files:
               if not file.exists():
@@ -49,22 +69,30 @@ jobs:
               content = file.read_text()
 
               if file.suffix == ".kts":
-                  content = re.sub(
-                      r'compileSdk\s*=\s*flutter\.compileSdkVersion',
-                      'compileSdk = 36',
-                      content
-                  )
+                  replacement = r"\g<1>compileSdk = 36"
               else:
-                  content = re.sub(
-                      r'compileSdkVersion\s+flutter\.compileSdkVersion',
-                      'compileSdkVersion 36',
-                      content
-                  )
+                  replacement = r"\g<1>compileSdkVersion 36"
 
-              file.write_text(content)
-              print(f"Updated: {file}")
+              updated, count = re.subn(
+                  r"^([ \t]*)compileSdk(?:Version)?\b.*$",
+                  replacement,
+                  content,
+                  flags=re.MULTILINE
+              )
 
+              if count:
+                  file.write_text(updated)
+                  print(f"SUCCESS: {file} updated to SDK 36")
+                  found = True
+
+          if not found:
+              print("ERROR: compileSdk setting was not found")
+              sys.exit(1)
           PY
+
+      - name: Verify compileSdk
+        run: |
+          grep -nE 'compileSdk(Version)?' android/app/build.gradle* || true
 
       - name: Get dependencies
         run: flutter pub get
