@@ -1,0 +1,1 @@
+# Changelog\n\n## 1.0.0+1\n- Initial offline encrypted vault MVP scaffold.\n- Account management, search, password generator and encrypted backup.\n- Arabic/English toggle and light/dark themes.\n
