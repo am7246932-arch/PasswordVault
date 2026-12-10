@@ -150,8 +150,6 @@ class _VaultHomeState extends State<VaultHome> {
       return;
     }
 
-    // Only new vaults require the new minimum length.
-    // Existing vaults must remain accessible with their old password.
     if (!hasVault && master.text.length < 8) {
       setState(() {
         error = tr(
@@ -512,17 +510,21 @@ class _VaultHomeState extends State<VaultHome> {
     );
   }
 
-  // Corrected function name.
+  // Password generator.
   String _generate() {
-    const chars =
+    final chars =
         'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*-+';
 
-    final r = Random.secure();
+    final random = Random.secure();
 
-    return List.generate(
+    final password = List.generate(
       20,
-      (_) => chars[r.nextInt(chars.length)],
-    ).join();
+      (index) {
+        return chars[random.nextInt(chars.length)];
+      },
+    );
+
+    return password.join();
   }
 
   Future<void> _generator() async {
@@ -902,7 +904,6 @@ class _VaultHomeState extends State<VaultHome> {
     );
   }
 
-  // Corrected function name.
   Widget _lockScreen() {
     return Directionality(
       textDirection:
@@ -956,7 +957,6 @@ class _VaultHomeState extends State<VaultHome> {
                   TextField(
                     controller: master,
                     obscureText: true,
-                    // Corrected callback signature.
                     onSubmitted: (_) => _unlock(),
                     decoration: InputDecoration(
                       prefixIcon: const Icon(Icons.key),
