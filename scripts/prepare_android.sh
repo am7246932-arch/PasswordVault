@@ -1,0 +1,1 @@
+#!/usr/bin/env bash\nset -euo pipefail\nflutter create --platforms=android --org com.passwordvault .\n

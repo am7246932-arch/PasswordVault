@@ -1,0 +1,1 @@
+#!/usr/bin/env bash\nset -euo pipefail\nflutter pub get\nflutter analyze\nflutter test\nflutter build appbundle --release\n

@@ -1,0 +1,11 @@
+# Release checklist
+- [ ] Run `flutter analyze` and `flutter test`
+- [ ] Test create/unlock/lock on a physical Android device
+- [ ] Test wrong master password and corrupted backup
+- [ ] Test backup export/import on a second device
+- [ ] Confirm no network permissions or backend upload
+- [ ] Configure application ID and adaptive launcher icons
+- [ ] Store Play signing key outside Git
+- [ ] Build signed AAB and test with Play internal testing
+- [ ] Publish accurate privacy policy and Data safety form
+- [ ] Obtain independent security review

@@ -1,0 +1,1 @@
+# Scripts\nRun these scripts from the project root on a machine with Flutter and Android SDK installed.\n

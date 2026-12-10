@@ -1,0 +1,1 @@
+password_vault_icon.png is a concept icon crop; brand_concept.png is a promotional concept. Review and replace with final platform-compliant assets before store publication.\n
