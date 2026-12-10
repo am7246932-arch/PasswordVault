@@ -223,14 +223,8 @@ class _VaultHomeState extends State<VaultHome> {
                       user,
                       tr('Username or email', 'اسم المستخدم أو البريد'),
                     ),
-                    _input(
-                      pass,
-                      tr('Password', 'كلمة المرور'),
-                    ),
-                    _input(
-                      site,
-                      tr('Website', 'الموقع'),
-                    ),
+                    _input(pass, tr('Password', 'كلمة المرور')),
+                    _input(site, tr('Website', 'الموقع')),
                     DropdownButtonFormField<String>(
                       initialValue: category,
                       decoration: InputDecoration(
@@ -394,9 +388,11 @@ class _VaultHomeState extends State<VaultHome> {
     try {
       final f = await crypto.backupFile();
 
-      await Share.shareXFiles(
-        [XFile(f.path)],
-        text: 'Password Vault encrypted backup',
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(f.path)],
+          text: 'Password Vault encrypted backup',
+        ),
       );
     } catch (e) {
       _toast('$e');
@@ -404,91 +400,90 @@ class _VaultHomeState extends State<VaultHome> {
   }
 
   Future<void> _import() async {
-    final result = await FilePicker.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['pvlt', 'json'],
-      withData: true,
-    );
-
-    if (!mounted) return;
-
-    if (result == null ||
-        result.files.isEmpty ||
-        result.files.single.bytes == null) {
-      return;
-    }
-
-    final p = TextEditingController();
-
     try {
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(
-            tr(
-              'Backup master password',
-              'كلمة مرور النسخة الاحتياطية',
-            ),
-          ),
-          content: TextField(
-            controller: p,
-            obscureText: true,
-            decoration: InputDecoration(
-              labelText: tr(
-                'Master password',
-                'كلمة المرور الرئيسية',
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: Text(tr('Cancel', 'إلغاء')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: Text(tr('Restore', 'استعادة')),
-            ),
-          ],
-        ),
+      final result = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['pvlt', 'json'],
       );
 
-      if (!mounted || ok != true) return;
+      if (!mounted || result.isEmpty) return;
+
+      final selectedFile = result.first;
+      final bytes = await selectedFile.readAsBytes();
+
+      if (!mounted) return;
+
+      final p = TextEditingController();
 
       try {
-        await crypto.importBackup(
-          result.files.single.bytes!,
-          p.text,
-        );
-
-        final loaded = await crypto.unlock(p.text);
-
-        if (!mounted) return;
-
-        setState(() {
-          entries
-            ..clear()
-            ..addAll(loaded);
-        });
-
-        _toast(
-          tr(
-            'Backup restored.',
-            'تمت استعادة النسخة الاحتياطية.',
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(
+              tr(
+                'Backup master password',
+                'كلمة مرور النسخة الاحتياطية',
+              ),
+            ),
+            content: TextField(
+              controller: p,
+              obscureText: true,
+              decoration: InputDecoration(
+                labelText: tr(
+                  'Master password',
+                  'كلمة المرور الرئيسية',
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(tr('Cancel', 'إلغاء')),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(tr('Restore', 'استعادة')),
+              ),
+            ],
           ),
         );
-      } catch (_) {
-        if (!mounted) return;
 
-        _toast(
-          tr(
-            'Backup or password is invalid.',
-            'النسخة الاحتياطية أو كلمة المرور غير صحيحة.',
-          ),
-        );
+        if (!mounted || ok != true) return;
+
+        try {
+          await crypto.importBackup(bytes, p.text);
+
+          final loaded = await crypto.unlock(p.text);
+
+          if (!mounted) return;
+
+          setState(() {
+            entries
+              ..clear()
+              ..addAll(loaded);
+          });
+
+          _toast(
+            tr(
+              'Backup restored.',
+              'تمت استعادة النسخة الاحتياطية.',
+            ),
+          );
+        } catch (_) {
+          if (!mounted) return;
+
+          _toast(
+            tr(
+              'Backup or password is invalid.',
+              'النسخة الاحتياطية أو كلمة المرور غير صحيحة.',
+            ),
+          );
+        }
+      } finally {
+        p.dispose();
       }
-    } finally {
-      p.dispose();
+    } catch (e) {
+      _toast('$e');
     }
   }
 
