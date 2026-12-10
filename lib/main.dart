@@ -1,4 +1,3 @@
-
 import 'dart:math';
 
 import 'package:file_picker/file_picker.dart';
@@ -150,8 +149,6 @@ class _VaultHomeState extends State<VaultHome> {
       return;
     }
 
-    // Only new vaults require the new minimum length.
-    // Existing vaults must remain accessible with their old password.
     if (!hasVault && master.text.length < 8) {
       setState(() {
         error = tr(
@@ -347,6 +344,272 @@ class _VaultHomeState extends State<VaultHome> {
       current.dispose();
       newPassword.dispose();
       confirm.dispose();
+    }
+  }
+
+  // إنشاء ملف استرداد مشفر
+  Future<void> _createRecovery() async {
+    final password = TextEditingController();
+    final code = TextEditingController(
+      text: crypto.generateRecoveryCode(),
+    );
+    final formKey = GlobalKey<FormState>();
+
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDialogState) => AlertDialog(
+            title: Text(
+              tr('Create recovery file', 'إنشاء ملف استرداد'),
+            ),
+            content: SizedBox(
+              width: 420,
+              child: SingleChildScrollView(
+                child: Form(
+                  key: formKey,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        tr(
+                          'Enter the password you want to store in the encrypted recovery file.',
+                          'أدخل كلمة المرور التي تريد حفظها داخل ملف الاسترداد المشفر.',
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      TextFormField(
+                        controller: password,
+                        obscureText: true,
+                        decoration: InputDecoration(
+                          labelText: tr(
+                            'Password to protect',
+                            'كلمة المرور المراد حفظها',
+                          ),
+                          prefixIcon: const Icon(Icons.password),
+                        ),
+                        validator: (value) {
+                          if (value == null || value.isEmpty) {
+                            return tr('Required', 'مطلوب');
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        tr('Recovery code', 'رمز الاسترداد'),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      SelectableText(
+                        code.text,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 1.2,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        tr(
+                          'Keep this code separately from the .pvrec file. You need both to restore the password.',
+                          'احتفظ بالرمز بعيدًا عن ملف ‎.pvrec. ستحتاج إلى الملف والرمز معًا لاستعادة كلمة المرور.',
+                        ),
+                        style: Theme.of(ctx).textTheme.bodySmall,
+                      ),
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          setDialogState(() {
+                            code.text = crypto.generateRecoveryCode();
+                          });
+                        },
+                        icon: const Icon(Icons.refresh),
+                        label: Text(
+                          tr('Generate another code', 'توليد رمز آخر'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(tr('Cancel', 'إلغاء')),
+              ),
+              FilledButton.icon(
+                onPressed: () {
+                  if (formKey.currentState!.validate()) {
+                    Navigator.pop(ctx, true);
+                  }
+                },
+                icon: const Icon(Icons.lock),
+                label: Text(tr('Create file', 'إنشاء الملف')),
+              ),
+            ],
+          ),
+        ),
+      );
+
+      if (!mounted || confirmed != true) return;
+
+      setState(() {
+        busy = true;
+      });
+
+      try {
+        final file = await crypto.createRecoveryFile(
+          password.text,
+          code.text,
+        );
+
+        if (!mounted) return;
+
+        await SharePlus.instance.share(
+          ShareParams(
+            files: [XFile(file.path)],
+            text: tr(
+              'Encrypted password recovery file. Keep your recovery code separately.',
+              'ملف استرداد كلمة مرور مشفر. احتفظ برمز الاسترداد بشكل منفصل.',
+            ),
+          ),
+        );
+
+        if (mounted) {
+          _toast(
+            tr(
+              'Recovery file created. Save the recovery code separately.',
+              'تم إنشاء ملف الاسترداد. احفظ رمز الاسترداد بشكل منفصل.',
+            ),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          _toast(
+            '${tr('Could not create recovery file', 'تعذر إنشاء ملف الاسترداد')}: $e',
+          );
+        }
+      } finally {
+        if (mounted) {
+          setState(() {
+            busy = false;
+          });
+        }
+      }
+    } finally {
+      password.dispose();
+      code.dispose();
+    }
+  }
+
+  // استعادة كلمة المرور من ملف الاسترداد
+  Future<void> _restoreRecovery() async {
+    try {
+      final result = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['pvrec'],
+      );
+
+      if (!mounted || result.isEmpty) return;
+
+      final bytes = await result.first.readAsBytes();
+
+      if (!mounted) return;
+
+      final recoveryCode = TextEditingController();
+
+      try {
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(
+              tr('Restore password', 'استعادة كلمة المرور'),
+            ),
+            content: TextField(
+              controller: recoveryCode,
+              autofocus: true,
+              decoration: InputDecoration(
+                labelText: tr(
+                  'Recovery code',
+                  'رمز الاسترداد',
+                ),
+                prefixIcon: const Icon(Icons.key),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(tr('Cancel', 'إلغاء')),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(tr('Restore', 'استعادة')),
+              ),
+            ],
+          ),
+        );
+
+        if (!mounted || confirmed != true) return;
+
+        setState(() {
+          busy = true;
+        });
+
+        try {
+          final restored = await crypto.restoreRecoveryPassword(
+            bytes,
+            recoveryCode.text.trim(),
+          );
+
+          if (!mounted) return;
+
+          await showDialog<void>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: Text(
+                tr('Recovered password', 'كلمة المرور المستعادة'),
+              ),
+              content: SelectableText(
+                restored,
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: Text(tr('Close', 'إغلاق')),
+                ),
+              ],
+            ),
+          );
+        } catch (_) {
+          if (mounted) {
+            _toast(
+              tr(
+                'Could not restore. Check the file and recovery code.',
+                'تعذرت الاستعادة. تحقق من الملف ورمز الاسترداد.',
+              ),
+            );
+          }
+        } finally {
+          if (mounted) {
+            setState(() {
+              busy = false;
+            });
+          }
+        }
+      } finally {
+        recoveryCode.dispose();
+      }
+    } catch (e) {
+      if (mounted) _toast('$e');
     }
   }
 
@@ -810,6 +1073,40 @@ class _VaultHomeState extends State<VaultHome> {
                       ),
                     ),
                     onTap: _generator,
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.enhanced_encryption),
+                    title: Text(
+                      tr(
+                        'Create password recovery file',
+                        'إنشاء ملف استرداد كلمة مرور',
+                      ),
+                    ),
+                    subtitle: Text(
+                      tr(
+                        'Encrypt a password in a .pvrec file',
+                        'تشفير كلمة مرور داخل ملف ‎.pvrec',
+                      ),
+                    ),
+                    onTap: busy ? null : _createRecovery,
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.key),
+                    title: Text(
+                      tr(
+                        'Restore password from file',
+                        'استعادة كلمة المرور من ملف',
+                      ),
+                    ),
+                    subtitle: Text(
+                      tr(
+                        'Use the .pvrec file and its recovery code',
+                        'استخدم ملف ‎.pvrec ورمز الاسترداد الخاص به',
+                      ),
+                    ),
+                    onTap: busy ? null : _restoreRecovery,
                   ),
                   const Divider(height: 1),
                   ListTile(
