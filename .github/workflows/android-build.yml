@@ -29,14 +29,6 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK 36
-        run: |
-          sdkmanager "platforms;android-36"
-          sdkmanager "build-tools;36.0.0"
-
       - name: Generate Android platform files
         run: flutter create --platforms=android --org com.passwordvault .
 
@@ -46,22 +38,24 @@ jobs:
           from pathlib import Path
           import re
 
-          files = [
+          for file in [
               Path("android/app/build.gradle"),
               Path("android/app/build.gradle.kts"),
-          ]
+          ]:
+              if not file.exists():
+                  continue
 
-          for file in files:
-              if file.exists():
-                  content = file.read_text()
-                  content, count = re.subn(
-                      r'compileSdk(?:Version)?\s*(?:=\s*)?flutter\.compileSdkVersion',
-                      'compileSdk = 36' if file.suffix == '.kts'
-                      else 'compileSdkVersion 36',
-                      content
-                  )
-                  file.write_text(content)
-                  print(f"Updated {file}: {count} change(s)")
+              content = file.read_text()
+
+              content = re.sub(
+                  r'compileSdk(?:Version)?\s*(?:=\s*)?flutter\.compileSdkVersion',
+                  'compileSdk = 36' if file.suffix == '.kts'
+                  else 'compileSdkVersion 36',
+                  content
+              )
+
+              file.write_text(content)
+              print(f"Updated {file}")
 
           PY
 
