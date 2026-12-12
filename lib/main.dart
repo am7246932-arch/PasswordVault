@@ -1,4 +1,5 @@
 
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:file_picker/file_picker.dart';
@@ -651,6 +652,236 @@ class _VaultHomeState extends State<VaultHome> {
     }
   }
 
+  // قراءة ملف CSV مع دعم علامات الاقتباس والفواصل داخل الحقول.
+  List<List<String>> _parseCsv(String input) {
+    final rows = <List<String>>[];
+    var row = <String>[];
+    var field = StringBuffer();
+    var inQuotes = false;
+
+    for (var i = 0; i < input.length; i++) {
+      final char = input[i];
+
+      if (char == '"') {
+        if (inQuotes &&
+            i + 1 < input.length &&
+            input[i + 1] == '"') {
+          field.write('"');
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (char == ',' && !inQuotes) {
+        row.add(field.toString());
+        field = StringBuffer();
+      } else if ((char == '\n' || char == '\r') && !inQuotes) {
+        if (char == '\r' &&
+            i + 1 < input.length &&
+            input[i + 1] == '\n') {
+          i++;
+        }
+
+        row.add(field.toString());
+        field = StringBuffer();
+
+        rows.add(row);
+        row = <String>[];
+      } else {
+        field.write(char);
+      }
+    }
+
+    row.add(field.toString());
+
+    if (row.length > 1 || row.first.trim().isNotEmpty) {
+      rows.add(row);
+    }
+
+    return rows;
+  }
+
+  // استيراد كلمات المرور من CSV إلى الخزنة المشفرة.
+  Future<void> _importCsv() async {
+    try {
+      final result = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['csv'],
+      );
+
+      if (!mounted || result.isEmpty) return;
+
+      final bytes = await result.first.readAsBytes();
+
+      var content = utf8.decode(bytes, allowMalformed: false);
+      content = content.replaceFirst('\uFEFF', '');
+
+      final rows = _parseCsv(content);
+
+      if (rows.length < 2) {
+        _toast(
+          tr('CSV file is empty.', 'ملف CSV فارغ.'),
+        );
+        return;
+      }
+
+      final headers = rows.first
+          .map((v) => v.trim().toLowerCase())
+          .toList();
+
+      const requiredHeaders = [
+        'name',
+        'url',
+        'username',
+        'password',
+        'note',
+      ];
+
+      if (!requiredHeaders.every(headers.contains)) {
+        _toast(
+          tr(
+            'CSV columns do not match the required format.',
+            'أعمدة ملف CSV لا تطابق التنسيق المطلوب.',
+          ),
+        );
+        return;
+      }
+
+      final imported = <Map<String, dynamic>>[];
+
+      for (final row in rows.skip(1)) {
+        if (row.every((v) => v.trim().isEmpty)) continue;
+
+        final values = <String, String>{};
+
+        for (var i = 0; i < headers.length; i++) {
+          values[headers[i]] = i < row.length ? row[i] : '';
+        }
+
+        final name = values['name']!.trim();
+        final password = values['password']!;
+
+        if (name.isEmpty || password.isEmpty) continue;
+
+        imported.add({
+          'id': '${DateTime.now().microsecondsSinceEpoch}_${imported.length}',
+          'title': name,
+          'username': values['username']!.trim(),
+          'password': password,
+          'website': values['url']!.trim(),
+          'category': 'Other',
+          'notes': values['note']!.trim(),
+          'updatedAt': DateTime.now().toIso8601String(),
+        });
+      }
+
+      if (imported.isEmpty || !mounted) {
+        _toast(
+          tr(
+            'No valid accounts found.',
+            'لم يتم العثور على حسابات صالحة.',
+          ),
+        );
+        return;
+      }
+
+      final existingKeys = entries.map((e) {
+        return '${e['title']}|${e['username']}|${e['website']}'
+            .toLowerCase();
+      }).toSet();
+
+      final newEntries = <Map<String, dynamic>>[];
+
+      for (final entry in imported) {
+        final key =
+            '${entry['title']}|${entry['username']}|${entry['website']}'
+                .toLowerCase();
+
+        if (existingKeys.add(key)) {
+          newEntries.add(entry);
+        }
+      }
+
+      final skipped = imported.length - newEntries.length;
+
+      if (newEntries.isEmpty) {
+        _toast(
+          tr(
+            'All accounts already exist.',
+            'كل الحسابات موجودة بالفعل.',
+          ),
+        );
+        return;
+      }
+
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(tr('Import CSV', 'استيراد CSV')),
+          content: Text(
+            tr(
+              '${newEntries.length} new accounts found.\n'
+              '$skipped duplicate accounts will be skipped.\n\n'
+              'Passwords will be saved in your encrypted vault.',
+              'تم العثور على ${newEntries.length} حساب جديد.\n'
+              'سيتم تخطي $skipped حساب مكرر.\n\n'
+              'سيتم حفظ كلمات المرور داخل خزنتك المشفرة.',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(tr('Cancel', 'إلغاء')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(tr('Import', 'استيراد')),
+            ),
+          ],
+        ),
+      );
+
+      if (!mounted || confirmed != true) return;
+
+      setState(() {
+        entries.insertAll(0, newEntries);
+      });
+
+      try {
+        await _save();
+
+        _toast(
+          tr(
+            'Imported ${newEntries.length} accounts successfully.',
+            'تم استيراد ${newEntries.length} حساب بنجاح.',
+          ),
+        );
+      } catch (_) {
+        if (!mounted) return;
+
+        setState(() {
+          final ids = newEntries.map((e) => e['id']).toSet();
+          entries.removeWhere((e) => ids.contains(e['id']));
+        });
+
+        _toast(
+          tr(
+            'Could not save imported accounts.',
+            'تعذر حفظ الحسابات المستوردة.',
+          ),
+        );
+      }
+    } catch (_) {
+      if (!mounted) return;
+
+      _toast(
+        tr(
+          'Could not read CSV file. Check its encoding and format.',
+          'تعذر قراءة ملف CSV. تحقق من ترميزه وتنسيقه.',
+        ),
+      );
+    }
+  }
+
   void _toast(String s) {
     if (!mounted) return;
 
@@ -827,6 +1058,23 @@ class _VaultHomeState extends State<VaultHome> {
                       tr('Import backup', 'استيراد نسخة احتياطية'),
                     ),
                     onTap: _import,
+                  ),
+                  const Divider(height: 1),
+                  ListTile(
+                    leading: const Icon(Icons.file_open),
+                    title: Text(
+                      tr(
+                        'Import passwords from CSV',
+                        'استيراد كلمات المرور من CSV',
+                      ),
+                    ),
+                    subtitle: Text(
+                      tr(
+                        'Import accounts from a CSV file',
+                        'استيراد الحسابات من ملف CSV',
+                      ),
+                    ),
+                    onTap: busy ? null : _importCsv,
                   ),
                 ],
               ),
